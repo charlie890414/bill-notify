@@ -48,20 +48,19 @@ class BillAnalysisResult:
     bill: Optional[ExtractedBill] = None
     error: Optional[str] = None
     event_id: Optional[str] = None
+    created_event: Optional["CreatedEventLog"] = None
+    planned_event: Optional["CreatedEventLog"] = None
 
-    @property
-    def is_success(self) -> bool:
-        return self.status == "success"
 
-    @property
-    def should_retry(self) -> bool:
-        """Failed results can be retried (technical error)"""
-        return self.status == "failed"
+@dataclass
+class CreatedEventLog:
+    """Calendar event details reported at the end of a processing run."""
 
-    @property
-    def should_skip(self) -> bool:
-        """Should mark email as processed (not a bill or success)"""
-        return self.status in ("success", "not_bill")
+    event_id: Optional[str]
+    summary: str
+    due_date: date
+    amount: Optional[str]
+    source_pdf: str
 
 
 @dataclass
@@ -73,14 +72,12 @@ class ProcessingSummary:
     failed_count: int = 0
     processed_emails: list[str] = field(default_factory=list)
     processed_records: list["ProcessedRecord"] = field(default_factory=list)
+    created_events: list[CreatedEventLog] = field(default_factory=list)
+    planned_events: list[CreatedEventLog] = field(default_factory=list)
 
     @property
     def total(self) -> int:
         return self.success_count + self.skipped_count + self.failed_count
-
-    @property
-    def has_failures(self) -> bool:
-        return self.failed_count > 0
 
 
 @dataclass
@@ -91,10 +88,6 @@ class CalendarEvent:
     due_date: date
     description: str
     reminder_days: list[int] = field(default_factory=lambda: [3])
-
-    def build_description(self, source: BillEmail) -> str:
-        """Build event description with source info"""
-        return f"Automatically created bill reminder\nSource: {source.pdf_path.name}\nEmail Subject: {source.subject}\nSender: {source.sender}"
 
 
 @dataclass

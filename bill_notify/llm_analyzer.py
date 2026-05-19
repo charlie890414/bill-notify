@@ -99,11 +99,21 @@ AMOUNT:
 
 For bills requiring payment, extract:
 1. The payment due date (the date by which payment must be made)
-2. A concise event title for calendar reminder (e.g., "AT&T Internet Bill", "Water Bill Payment")
+2. A concise normalized event title for calendar reminder (e.g., "AT&T Internet Bill", "Water Bill Payment")
 3. The bill amount (total amount due)
 
 Important rules:
 - Use the same language as the email subject for the summary
+- Normalize the summary into a stable bill title, not a copied email subject
+- Keep the statement year and month in the summary when available, normalized to a concise format
+- For Chinese/Taiwan bills, use ROC year/month if the bill presents it that way (e.g., "115年05月"); otherwise use Gregorian year/month (e.g., "2026年05月")
+- Convert compact statement periods like "202605" into a readable year/month when clear from context
+- Remove delivery/channel words from the summary (e.g., "電子帳單通知", "電子帳單", "電子對帳單", "eStatement")
+- Keep the issuer/provider and bill type/card product when useful
+- Put the statement year/month at the beginning of SUMMARY when available
+- For Chinese summaries, do not put a space between the statement year/month and the title
+- For credit card bills, prefer a stable title like "YYYY年MM月[issuer or card name]信用卡帳單" in Chinese, or "YYYY-MM [issuer/card] Credit Card Bill" in English
+- Do not include the due date, amount, file name, or email notification wording in SUMMARY
 - Return in this exact format:
 DUE_DATE: YYYY-MM-DD
 SUMMARY: Your event title here
@@ -113,6 +123,14 @@ Examples of bills requiring payment:
 DUE_DATE: 2025-03-15
 SUMMARY: AT&T Internet Bill
 AMOUNT: $89.99
+
+DUE_DATE: 2026-06-02
+SUMMARY: 2026年05月永豐銀行信用卡帳單
+AMOUNT: NT$ 5,046
+
+DUE_DATE: 2026-06-04
+SUMMARY: 115年05月台電電費
+AMOUNT: NT$ 2,412
 
 Examples of documents where due date cannot be extracted:
 DUE_DATE: EXTRACTION_FAILED

@@ -6,7 +6,6 @@ from googleapiclient.errors import HttpError
 from bill_notify.interfaces import CalendarServiceProvider
 from bill_notify.models import ExtractedBill, CalendarEvent
 from bill_notify.constants import DEFAULT_TIMEZONE, DEFAULT_SUMMARY_KEYWORDS
-from bill_notify.event_builder import build_calendar_event
 from bill_notify.exceptions import CalendarError
 
 
@@ -80,16 +79,6 @@ class CalendarSync:
             return event_id
         except HttpError as error:
             raise CalendarError(f"Failed to create calendar event: {error}") from error
-
-    def create_event_from_bill(
-        self, bill: ExtractedBill, reminder_days: int | list[int] = 3
-    ) -> str:
-        """
-        Create calendar event from extracted bill.
-        Convenience method that builds the event automatically.
-        """
-        event = build_calendar_event(bill, reminder_days)
-        return self.create_event(event)
 
     def _build_reminder_overrides(self, reminder_days: list[int]) -> list[dict]:
         """Build Calendar reminder overrides within Google's per-event limit."""

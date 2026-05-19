@@ -34,3 +34,12 @@ def test_composite_does_not_save_without_interactive_save_path(tmp_path):
     provider.save_password("billing@example.com", "secret")
 
     assert yaml_provider.get_password("billing@example.com") is None
+
+
+def test_composite_without_interactive_provider_does_not_prompt():
+    provider = CompositePasswordProvider(
+        yaml_provider=YamlPasswordProvider(),
+        interactive_provider=None,
+    )
+
+    assert provider.get_password("billing@example.com") is None

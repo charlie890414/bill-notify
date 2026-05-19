@@ -8,6 +8,7 @@ from bill_notify.models import (
     ProcessingSummary,
     BillAnalysisResult,
     CalendarEvent,
+    CreatedEventLog,
     ExtractedBill,
     ProcessedRecord,
 )
@@ -49,7 +50,6 @@ class BillPipeline:
         self.pdf_processor = pdf_processor
         self.llm_analyzer = llm_analyzer
         self.calendar = calendar
-        self.processed_log = Path(processed_log)
         self.reminder_days = reminder_days
         self.dry_run = dry_run
         self.verbose = verbose
@@ -69,12 +69,14 @@ class BillPipeline:
         logger.info("=" * 60)
 
         # 1. Fetch emails
-        logger.info("\n[1/4] Fetching PDF attachments from Gmail...")
+        logger.info("[1/4] Fetching PDF attachments from Gmail...")
         emails = self.gmail.fetch_pending()
 
         if not emails:
             logger.info("No new bills to process")
-            return ProcessingSummary()
+            summary = ProcessingSummary()
+            self._log_event_summary(summary)
+            return summary
 
         logger.info(f"Found {len(emails)} emails to process")
 
@@ -89,29 +91,37 @@ class BillPipeline:
 
         # 4. Process each email
         summary = ProcessingSummary()
-        for email in emails:
+        total_emails = len(emails)
+        for index, email in enumerate(emails, start=1):
+            logger.info(
+                "[%s/%s] Processing %s",
+                index,
+                total_emails,
+                email.pdf_path.name,
+            )
             result = await self._process_email(email)
             self._update_summary(summary, result, email)
 
         # 3. Mark processed emails
         if not self.dry_run and self.force_reprocess:
-            logger.info("\n[3/4] Overwriting processed email records...")
+            logger.info("[3/4] Overwriting processed email records...")
             self.gmail.replace_processed(summary.processed_records)
             logger.info(
                 f"Wrote {len(summary.processed_records)} processed email records"
             )
         elif not self.dry_run and summary.processed_emails:
-            logger.info("\n[3/4] Marking emails as processed...")
+            logger.info("[3/4] Marking emails as processed...")
             for record in summary.processed_records:
                 self.gmail.mark_processed_record(record)
             logger.info(f"Marked {len(summary.processed_emails)} emails as processed")
         elif self.dry_run:
-            logger.info("\n[3/4] Dry run - emails NOT marked as processed")
+            logger.info("[3/4] Dry run - emails NOT marked as processed")
 
         # 4. Summary
-        logger.info("\n[4/4] Processing complete")
+        logger.info("[4/4] Processing complete")
         logger.info("=" * 60)
         logger.info(f"Results: {summary.success_count} succeeded, {summary.skipped_count} skipped, {summary.failed_count} failed")
+        self._log_event_summary(summary)
         logger.info("=" * 60)
 
         return summary
@@ -119,7 +129,6 @@ class BillPipeline:
     async def _process_email(self, email: BillEmail) -> BillAnalysisResult:
         """Process a single email through the pipeline"""
         if self.verbose:
-            logger.info(f"\nProcessing: {email.pdf_path.name}")
             logger.info(f"  Sender: {email.sender}")
             logger.info(f"  Subject: {email.subject}")
 
@@ -129,7 +138,7 @@ class BillPipeline:
         try:
             pdf_text = self.pdf_processor.process_pdf(email.pdf_path, email.sender)
         except Exception as e:
-            logger.error(f"  PDF processing failed: {e}")
+            logger.error("  PDF processing failed for %s: %s", email.pdf_path.name, e)
             return BillAnalysisResult(status="failed", error=str(e))
 
         # Step 2: Analyze with LLM
@@ -162,22 +171,31 @@ class BillPipeline:
             logger.warning(f"  Due date {bill.due_date} has passed, skipping")
             return BillAnalysisResult(status="not_bill", bill=bill, error="Expired bill")
 
-        # Step 4: Check for duplicates
-        if bill and self.calendar.check_event_exists(bill):
-            logger.warning("  Similar event already exists, skipping")
-            return BillAnalysisResult(status="not_bill", bill=bill, error="Duplicate event")
-
-        # Step 5: Create calendar event
+        # Step 4: Create or preview calendar event
         if bill:
             event = self._build_event(bill)
             if self.dry_run:
                 logger.info(f"  [DRY RUN] Would create: {event.summary} on {event.due_date}")
+                result.planned_event = self._event_log_entry(
+                    event=event,
+                    event_id=None,
+                    bill=bill,
+                )
                 return result
             else:
+                if self.calendar.check_event_exists(bill):
+                    logger.warning("  Similar event already exists, skipping")
+                    return BillAnalysisResult(status="not_bill", bill=bill, error="Duplicate event")
+
                 try:
                     event_id = self.calendar.create_event(event)
                     logger.info(f"  Created calendar event (ID: {event_id})")
                     result.event_id = event_id
+                    result.created_event = self._event_log_entry(
+                        event=event,
+                        event_id=event_id,
+                        bill=bill,
+                    )
                     return result
                 except Exception as e:
                     logger.error(f"  Failed to create event: {e}")
@@ -200,6 +218,10 @@ class BillPipeline:
         """Update summary based on analysis result"""
         if result.status == "success":
             summary.success_count += 1
+            if result.created_event:
+                summary.created_events.append(result.created_event)
+            if result.planned_event:
+                summary.planned_events.append(result.planned_event)
             summary.processed_emails.append(email.processed_key)
             summary.processed_records.append(
                 ProcessedRecord.from_email_result(email, result)
@@ -226,6 +248,49 @@ class BillPipeline:
                 self.calendar.delete_event(event_id)
             except Exception as e:
                 logger.warning(f"Failed to delete previous event {event_id}: {e}")
+
+    def _event_log_entry(
+        self, event: CalendarEvent, event_id: str | None, bill: ExtractedBill
+    ) -> CreatedEventLog:
+        """Build a compact created/planned event record for run summaries."""
+        source_pdf = bill.source.pdf_path.name if bill.source else ""
+        return CreatedEventLog(
+            event_id=event_id,
+            summary=event.summary,
+            due_date=event.due_date,
+            amount=bill.amount,
+            source_pdf=source_pdf,
+        )
+
+    def _log_event_summary(self, summary: ProcessingSummary) -> None:
+        """Log created or planned calendar events in a compact final section."""
+        if self.dry_run:
+            logger.info("Would create events:")
+            if not summary.planned_events:
+                logger.info("  none")
+                return
+            for event in summary.planned_events:
+                logger.info("  - %s", self._format_event_log(event))
+            return
+
+        logger.info("Created events:")
+        if not summary.created_events:
+            logger.info("  none")
+            return
+
+        for event in summary.created_events:
+            logger.info("  - %s", self._format_event_log(event))
+
+    def _format_event_log(self, event: CreatedEventLog) -> str:
+        parts = [
+            event.due_date.isoformat(),
+            event.summary,
+            event.amount or "amount=n/a",
+        ]
+        if event.event_id:
+            parts.append(f"event_id={event.event_id}")
+        parts.append(f"source={event.source_pdf}")
+        return " | ".join(parts)
 
 
 def create_pipeline(

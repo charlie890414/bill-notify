@@ -1,5 +1,6 @@
 """Pipeline unit tests with fake services."""
 
+import logging
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -60,10 +61,12 @@ class FakeCalendar:
     def __init__(self, duplicate=False, reminder_days=3):
         self.duplicate = duplicate
         self.reminder_days = reminder_days
+        self.checked = []
         self.created = []
         self.deleted = []
 
     def check_event_exists(self, bill):
+        self.checked.append(bill)
         return self.duplicate
 
     def create_event(self, event):
@@ -92,7 +95,12 @@ def make_bill(summary="Electricity", amount="$42"):
 
 
 def make_pipeline(
-    emails, llm_results, calendar=None, pdf_processor=None, force_reprocess=False
+    emails,
+    llm_results,
+    calendar=None,
+    pdf_processor=None,
+    dry_run=False,
+    force_reprocess=False,
 ):
     gmail = FakeGmail(emails)
     pipeline = BillPipeline(
@@ -102,6 +110,7 @@ def make_pipeline(
         calendar=calendar or FakeCalendar(reminder_days=9),
         processed_log=Path("processed.log"),
         reminder_days=[9, 3],
+        dry_run=dry_run,
         force_reprocess=force_reprocess,
     )
     return pipeline, gmail
@@ -126,6 +135,128 @@ async def test_success_creates_event_with_source_and_reminder_days():
     assert event.reminder_days == [9, 3]
     assert "Source: bill.pdf" in event.description
     assert "Sender: billing@example.com" in event.description
+
+
+@pytest.mark.asyncio
+async def test_success_records_created_event_details_and_logs_them(caplog):
+    caplog.set_level(logging.INFO, logger="bill_notify.pipeline")
+    email = make_email(filename="electricity.pdf")
+    pipeline, _ = make_pipeline(
+        [email],
+        [BillAnalysisResult(status="success", bill=make_bill(amount="NT$ 42"))],
+    )
+
+    summary = await pipeline.run()
+
+    assert len(summary.created_events) == 1
+    created_event = summary.created_events[0]
+    assert created_event.event_id == "event-1"
+    assert created_event.summary == "[Bill] Electricity - Payment Due"
+    assert created_event.amount == "NT$ 42"
+    assert created_event.source_pdf == "electricity.pdf"
+    assert summary.planned_events == []
+
+    log_text = caplog.text
+    assert "Created events:" in log_text
+    assert "[Bill] Electricity - Payment Due" in log_text
+    assert created_event.due_date.isoformat() in log_text
+    assert "NT$ 42" in log_text
+    assert "event_id=event-1" in log_text
+    assert "source=electricity.pdf" in log_text
+
+
+@pytest.mark.asyncio
+async def test_run_logs_each_attachment_progress(caplog):
+    caplog.set_level(logging.INFO, logger="bill_notify.pipeline")
+    first = make_email(msg_id="msg-1", filename="first.pdf")
+    second = make_email(msg_id="msg-2", filename="second.pdf")
+    pipeline, _ = make_pipeline(
+        [first, second],
+        [
+            BillAnalysisResult(status="not_bill"),
+            BillAnalysisResult(status="not_bill"),
+        ],
+    )
+
+    await pipeline.run()
+
+    assert "[1/2] Processing first.pdf" in caplog.text
+    assert "[2/2] Processing second.pdf" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_dry_run_records_planned_event_without_creating_calendar_event(caplog):
+    caplog.set_level(logging.INFO, logger="bill_notify.pipeline")
+    email = make_email(filename="planned.pdf")
+    calendar = FakeCalendar()
+    pipeline, gmail = make_pipeline(
+        [email],
+        [BillAnalysisResult(status="success", bill=make_bill(amount="$99"))],
+        calendar=calendar,
+        dry_run=True,
+    )
+
+    summary = await pipeline.run()
+
+    assert summary.success_count == 1
+    assert calendar.checked == []
+    assert calendar.created == []
+    assert gmail.marked == []
+    assert summary.created_events == []
+    assert len(summary.planned_events) == 1
+    planned_event = summary.planned_events[0]
+    assert planned_event.event_id is None
+    assert planned_event.summary == "[Bill] Electricity - Payment Due"
+    assert planned_event.amount == "$99"
+    assert planned_event.source_pdf == "planned.pdf"
+
+    log_text = caplog.text
+    assert "Would create events:" in log_text
+    assert "[Bill] Electricity - Payment Due" in log_text
+    assert planned_event.due_date.isoformat() in log_text
+    assert "$99" in log_text
+    assert "source=planned.pdf" in log_text
+    assert "event_id=" not in log_text
+
+
+@pytest.mark.asyncio
+async def test_dry_run_does_not_check_for_duplicate_calendar_events():
+    email = make_email(filename="duplicate-looking.pdf")
+    calendar = FakeCalendar(duplicate=True)
+    pipeline, gmail = make_pipeline(
+        [email],
+        [BillAnalysisResult(status="success", bill=make_bill())],
+        calendar=calendar,
+        dry_run=True,
+    )
+
+    summary = await pipeline.run()
+
+    assert summary.success_count == 1
+    assert summary.skipped_count == 0
+    assert calendar.checked == []
+    assert calendar.created == []
+    assert gmail.marked == []
+    assert len(summary.planned_events) == 1
+    assert summary.planned_events[0].source_pdf == "duplicate-looking.pdf"
+
+
+@pytest.mark.asyncio
+async def test_dry_run_logs_no_planned_events_when_no_emails(caplog):
+    caplog.set_level(logging.INFO, logger="bill_notify.pipeline")
+    pipeline, _ = make_pipeline(
+        [],
+        [],
+        dry_run=True,
+    )
+
+    summary = await pipeline.run()
+
+    assert summary.total == 0
+    assert summary.planned_events == []
+    assert "No new bills to process" in caplog.text
+    assert "Would create events:" in caplog.text
+    assert "  none" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -173,7 +304,10 @@ async def test_duplicate_event_skips_creation_but_marks_processed():
 
     assert summary.skipped_count == 1
     assert [record.key for record in gmail.marked] == ["msg-1:bill.pdf"]
+    assert len(calendar.checked) == 1
     assert calendar.created == []
+    assert summary.created_events == []
+    assert summary.planned_events == []
 
 
 @pytest.mark.asyncio

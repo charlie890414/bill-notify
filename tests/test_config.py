@@ -23,6 +23,7 @@ CONFIG_ENV_VARS = [
     "OCR_TEXT_RECOGNITION_MODEL_NAME",
     "OCR_CPU_THREADS",
     "PADDLE_PDX_CACHE_HOME",
+    "BACKGROUND",
 ]
 
 
@@ -90,6 +91,23 @@ def test_config_priority_defaults_yaml_env_cli(tmp_path, monkeypatch):
     assert config.ocr_text_detection_model_name == "cli-det"
     assert config.ocr_text_recognition_model_name == "cli-rec"
     assert config.ocr_cpu_threads == 4
+
+
+def test_background_can_be_enabled_from_yaml_env_or_cli(tmp_path, monkeypatch):
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text("background: true\n", encoding="utf-8")
+
+    config = AppConfig.load(config_file=str(config_file))
+    assert config.background is True
+
+    config_file.write_text("background: false\n", encoding="utf-8")
+    monkeypatch.setenv("BACKGROUND", "yes")
+    config = AppConfig.load(config_file=str(config_file))
+    assert config.background is True
+
+    monkeypatch.setenv("BACKGROUND", "false")
+    config = AppConfig.load(config_file=str(config_file), background=True)
+    assert config.background is True
 
 
 def test_config_file_env_selects_config_path(tmp_path, monkeypatch):

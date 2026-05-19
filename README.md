@@ -91,6 +91,7 @@ uv sync
    calendar_id: "primary"      # Target calendar (default calendar)
    reminder_days: [7, 3, 1]    # Days in advance for reminders; single value like 3 also works
    ocr_cache_dir: "./.cache/paddlex"  # Reuse downloaded PaddleOCR models
+   background: false            # Set true to avoid interactive password prompts
    # Optional for ARM/mobile deployments:
    # ocr_text_detection_model_name: "PP-OCRv5_mobile_det"
    # ocr_text_recognition_model_name: "PP-OCRv5_mobile_rec"
@@ -117,7 +118,8 @@ The system will automatically:
 - Extract sender email from each PDF attachment
 - Look up the matching password (exact match → domain wildcard → default)
 - Decrypt the PDF before processing
-- Skip decryption if no password is found (file may not be encrypted)
+- Prompt for missing passwords during manual runs
+- Skip encrypted PDFs without known passwords in background mode
 
 **Note**: `pdf_passwords.yaml` contains sensitive data - it's already in `.gitignore`.
 
@@ -146,6 +148,13 @@ log with this run's successful/skipped attachments:
 
 ```bash
 uv run bill-notify --force-reprocess
+```
+
+For cron, Docker, or other unattended runs, use background mode so missing PDF
+passwords do not block execution:
+
+```bash
+uv run bill-notify --background
 ```
 
 ### Docker Compose Permissions
@@ -206,7 +215,7 @@ Processing complete: 2 succeeded, 0 skipped
 crontab -e
 
 # Run once daily at 10 AM
-0 10 * * * cd /path/to/bill-notify && uv run python -m bill_notify.main >> logs/cron.log 2>&1
+0 10 * * * cd /path/to/bill-notify && uv run python -m bill_notify.main --background >> logs/cron.log 2>&1
 ```
 
 ### Using Windows Task Scheduler

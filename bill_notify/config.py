@@ -65,6 +65,7 @@ class AppConfig:
     dry_run: bool = False
     verbose: bool = False
     force_reprocess: bool = False
+    background: bool = False
 
     @classmethod
     def load(
@@ -72,6 +73,7 @@ class AppConfig:
         dry_run: bool = False,
         verbose: bool = False,
         force_reprocess: bool = False,
+        background: bool = False,
         config_file: Optional[str] = None,
         label: Optional[str] = None,
         reminder_days: Optional[str | int | list[int]] = None,
@@ -93,6 +95,7 @@ class AppConfig:
         Args:
             dry_run: If True, don't make actual changes
             verbose: If True, enable verbose logging
+            background: If True, don't prompt interactively for missing PDF passwords
             config_file: Override config file path
             label: Override Gmail label
             reminder_days: Override reminder days
@@ -122,6 +125,7 @@ class AppConfig:
             "ocr_text_detection_model_name": None,
             "ocr_text_recognition_model_name": None,
             "ocr_cpu_threads": None,
+            "background": False,
         }
 
         if config_path.exists():
@@ -154,6 +158,7 @@ class AppConfig:
                 "OCR_TEXT_RECOGNITION_MODEL_NAME"
             ),
             "ocr_cpu_threads": os.getenv("OCR_CPU_THREADS"),
+            "background": os.getenv("BACKGROUND"),
         }
         for key, value in env_overrides.items():
             if value not in (None, ""):
@@ -220,6 +225,7 @@ class AppConfig:
             dry_run=dry_run,
             verbose=verbose,
             force_reprocess=force_reprocess,
+            background=background or _parse_bool(settings["background"]),
         )
 
 
@@ -293,3 +299,18 @@ def _optional_int(value: object) -> Optional[int]:
     if value in (None, ""):
         return None
     return int(value)
+
+
+def _parse_bool(value: object) -> bool:
+    """Parse booleans from YAML bools or common environment strings."""
+    if isinstance(value, bool):
+        return value
+    if value in (None, ""):
+        return False
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("1", "true", "yes", "y", "on"):
+            return True
+        if normalized in ("0", "false", "no", "n", "off"):
+            return False
+    raise ValueError(f"Invalid boolean value: {value}")

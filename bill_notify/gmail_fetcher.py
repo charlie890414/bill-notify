@@ -79,10 +79,6 @@ class GmailFetcher:
                     else:
                         self.processed_emails.add(line)
 
-    def _reload_processed_emails(self):
-        """Reload processed emails from log file (for use after marking)"""
-        self._load_processed_emails()
-
     def mark_processed(self, processed_key: str):
         """Mark an email or email attachment as processed"""
         self.processed_log.parent.mkdir(parents=True, exist_ok=True)

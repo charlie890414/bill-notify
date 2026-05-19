@@ -14,6 +14,20 @@ from bill_notify.password_providers import YamlPasswordProvider, CompositePasswo
 logger = logging.getLogger(__name__)
 
 
+def configure_logging(verbose: bool) -> None:
+    """Configure app logging without enabling noisy third-party debug logs."""
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout)],
+        force=True,
+    )
+
+    app_level = logging.DEBUG if verbose else logging.INFO
+    logging.getLogger("bill_notify").setLevel(app_level)
+    logging.getLogger(__name__).setLevel(app_level)
+
+
 def parse_args():
     """Parse command line arguments"""
     parser = argparse.ArgumentParser(
@@ -28,6 +42,11 @@ def parse_args():
         "--force-reprocess",
         action="store_true",
         help="Ignore existing processed records and overwrite them with this run's results",
+    )
+    parser.add_argument(
+        "--background",
+        action="store_true",
+        help="Run without interactive password prompts; encrypted PDFs without known passwords are skipped",
     )
     parser.add_argument(
         "--verbose", "-v", action="store_true", help="Enable verbose logging"
@@ -109,20 +128,14 @@ async def main():
     try:
         args = parse_args()
 
-        # Configure logging
-        log_level = logging.DEBUG if args.verbose else logging.INFO
-        logging.basicConfig(
-            level=log_level,
-            format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-            handlers=[logging.StreamHandler(sys.stdout)],
-            force=True,
-        )
+        configure_logging(args.verbose)
 
         # Load configuration
         config = AppConfig.load(
             dry_run=args.dry_run,
             verbose=args.verbose,
             force_reprocess=args.force_reprocess,
+            background=args.background,
             config_file=args.config,
             label=args.label,
             reminder_days=args.reminder_days,
@@ -150,9 +163,15 @@ async def main():
         yaml_provider = YamlPasswordProvider.from_file(
             config.pdf_passwords_file
         )
-        interactive_provider = InteractivePasswordProvider(
-            save_path=config.pdf_passwords_file
-        )
+        interactive_provider = None
+        if not config.background:
+            interactive_provider = InteractivePasswordProvider(
+                save_path=config.pdf_passwords_file
+            )
+        else:
+            logger.info(
+                "Background mode enabled; missing PDF passwords will not prompt"
+            )
         password_provider = CompositePasswordProvider(
             yaml_provider=yaml_provider,
             interactive_provider=interactive_provider,

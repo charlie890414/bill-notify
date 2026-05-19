@@ -26,6 +26,8 @@ def build_calendar_event(
     if not summary:
         summary = "Bill Payment"
 
+    summary = _clean_summary(summary)
+
     description_lines = ["Automatically created bill reminder"]
     if bill.source:
         description_lines.append(f"Source Key: {bill.source.processed_key}")
@@ -57,3 +59,10 @@ def _clean_subject(subject: str) -> str:
             break
 
     return cleaned
+
+
+def _clean_summary(summary: str) -> str:
+    """Apply generic whitespace and prefix cleanup."""
+    cleaned = _clean_subject(summary)
+    cleaned = " ".join(cleaned.split()).strip(" -_　")
+    return cleaned or "Bill Payment"

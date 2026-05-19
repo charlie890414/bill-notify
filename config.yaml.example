@@ -12,6 +12,10 @@ processed_log: "./processed_emails.log"
 pdf_passwords_file: "pdf_passwords.yaml"
 ocr_cache_dir: "./.cache/paddlex"
 
+# Background mode: do not prompt for missing PDF passwords.
+# Encrypted PDFs without a known password are skipped for this run.
+background: false
+
 # Optional: PaddleOCR overrides for ARM/mobile deployments.
 # Defaults use PaddleOCR's original project setting: lang: "chinese_cht"
 # ocr_text_detection_model_name: "PP-OCRv5_mobile_det"

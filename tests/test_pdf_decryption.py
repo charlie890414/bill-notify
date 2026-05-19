@@ -28,11 +28,15 @@ def test_ocr_sets_cache_environment_before_import(tmp_path, monkeypatch):
             captured["kwargs"] = kwargs
             captured["cache_home"] = os.environ.get("PADDLE_PDX_CACHE_HOME")
             captured["model_source"] = os.environ.get("PADDLE_PDX_MODEL_SOURCE")
+            captured["disable_model_source_check"] = os.environ.get(
+                "DISABLE_MODEL_SOURCE_CHECK"
+            )
 
     fake_module = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
     monkeypatch.setitem(sys.modules, "paddleocr", fake_module)
     monkeypatch.delenv("PADDLE_PDX_CACHE_HOME", raising=False)
     monkeypatch.delenv("PADDLE_PDX_MODEL_SOURCE", raising=False)
+    monkeypatch.delenv("DISABLE_MODEL_SOURCE_CHECK", raising=False)
 
     processor = PDFProcessor(
         password_provider=NoOpPasswordProvider(),
@@ -50,6 +54,7 @@ def test_ocr_sets_cache_environment_before_import(tmp_path, monkeypatch):
     }
     assert captured["cache_home"] == str((tmp_path / "paddlex-cache").resolve())
     assert captured["model_source"] == "bos"
+    assert captured["disable_model_source_check"] == "True"
 
 
 def test_ocr_uses_original_default_arguments(tmp_path, monkeypatch):

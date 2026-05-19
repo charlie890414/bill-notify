@@ -194,6 +194,15 @@ async def test_request_payload():
         assert len(messages) == 2
         assert messages[0]["role"] == "system"
         assert messages[1]["role"] == "user"
+        system_prompt = messages[0]["content"]
+        assert "Normalize the summary into a stable bill title" in system_prompt
+        assert "Keep the statement year and month in the summary" in system_prompt
+        assert "Put the statement year/month at the beginning" in system_prompt
+        assert "do not put a space between the statement year/month" in system_prompt
+        assert "115年05月" in system_prompt
+        assert "電子帳單通知" in system_prompt
+        assert "2026年05月永豐銀行信用卡帳單" in system_prompt
+        assert "115年05月台電電費" in system_prompt
 
         print("✓ Payload structure is correct")
         return True

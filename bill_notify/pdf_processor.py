@@ -1,5 +1,7 @@
 """PDF Processor - Extract text from PDFs using PaddleOCR"""
 
+import contextlib
+import io
 import logging
 import os
 import tempfile
@@ -45,11 +47,15 @@ class PDFProcessor:
             self.ocr_cache_dir.mkdir(parents=True, exist_ok=True)
             os.environ["PADDLE_PDX_CACHE_HOME"] = str(self.ocr_cache_dir.resolve())
             os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
-
-            from paddleocr import PaddleOCR
+            os.environ.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
 
             logger.info(f"Using OCR model cache: {self.ocr_cache_dir}")
-            self._ocr = PaddleOCR(**self.ocr_kwargs)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                io.StringIO()
+            ):
+                from paddleocr import PaddleOCR
+
+                self._ocr = PaddleOCR(**self.ocr_kwargs)
         return self._ocr
 
     def process_pdf(self, pdf_path: Path, sender_email: str = "") -> str:

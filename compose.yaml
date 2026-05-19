@@ -11,7 +11,7 @@ x-bill-notify-common: &bill-notify-common
     - ./config.yaml:/app/config.yaml:ro
     - ./credentials.json:/app/credentials.json:ro
     - ./token.json:/app/token.json
-    - ./pdf_passwords.yaml:/app/pdf_passwords.yaml:ro
+    - ./pdf_passwords.yaml:/app/pdf_passwords.yaml
     - ./processed_emails.log:/app/processed_emails.log
     - ./downloads:/app/downloads
     - ./.cache/paddlex:/app/.cache/paddlex

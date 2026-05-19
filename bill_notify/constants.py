@@ -19,10 +19,3 @@ EVENT_SUMMARY_PREFIX = "[Bill]"
 EVENT_SUMMARY_SUFFIX = "- Payment Due"
 DEFAULT_SUMMARY_KEYWORDS = ["bill", "payment", "due"]
 PREFIXES_TO_REMOVE = ["[Bill]", "Bill:", "Invoice:", "Payment:"]
-
-# Logging
-DEFAULT_LOG_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-
-# File operations
-PROCESSED_LOG_ENCODING = "utf-8"
-CONFIG_ENCODING = "utf-8"
