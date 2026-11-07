@@ -1,7 +1,10 @@
 """Google Calendar sync module"""
 
 import logging
-from datetime import datetime, timedelta
+import re
+import unicodedata
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from googleapiclient.errors import HttpError
 from bill_notify.interfaces import CalendarServiceProvider
 from bill_notify.models import ExtractedBill, CalendarEvent
@@ -136,8 +139,11 @@ class CalendarSync:
     def _find_matching_events(self, bill: ExtractedBill) -> list[dict]:
         """Find events matching the bill source on the bill due date."""
         due_date = bill.due_date
-        time_min = datetime.combine(due_date, datetime.min.time()).isoformat() + "Z"
-        time_max = datetime.combine(due_date, datetime.max.time()).isoformat() + "Z"
+        timezone = ZoneInfo(self.timezone)
+        time_min = datetime.combine(due_date, time.min, tzinfo=timezone).isoformat()
+        time_max = datetime.combine(
+            due_date + timedelta(days=1), time.min, tzinfo=timezone
+        ).isoformat()
 
         events_result = (
             self.service.events()
@@ -165,23 +171,109 @@ class CalendarSync:
             return False
 
         if bill.source:
-            description = event.get("description", "").lower()
+            description = event.get("description", "")
+            description_lower = description.lower()
 
             source_key = bill.source.processed_key.lower()
-            if source_key and source_key in description:
+            if source_key and source_key in description_lower:
                 return True
 
             pdf_name = bill.source.pdf_path.name.lower()
             if (
                 bill.source.pdf_path
                 and pdf_name
-                and pdf_name in description
+                and pdf_name in description_lower
             ):
                 return True
 
-            if not pdf_name and bill.source.sender:
-                return bill.source.sender.lower() in description
+            if self._matches_bill_identity(event, bill, description):
+                return True
 
             return False
 
         return True
+
+    def _matches_bill_identity(
+        self, event: dict, bill: ExtractedBill, description: str
+    ) -> bool:
+        """Match another attachment or re-sent email for the same logical bill.
+
+        Attachment-specific keys still take precedence. This fallback also
+        requires the same sender, normalized bill summary, and normalized
+        original attachment name so cards/accounts with different summaries or
+        attachment identifiers remain distinct.
+        """
+        source = bill.source
+        if not source or not source.sender:
+            return False
+
+        existing_sender = self._description_field(description, "Sender")
+        if existing_sender.casefold() != source.sender.strip().casefold():
+            return False
+
+        expected_summary = bill.summary or source.subject
+        current_summary = self._normalize_bill_identity(expected_summary)
+        existing_summary = self._normalize_bill_identity(
+            event.get("summary", "")
+        )
+        if not current_summary or current_summary != existing_summary:
+            return False
+
+        existing_source_key = self._description_field(description, "Source Key")
+        existing_msg_id = existing_source_key.split(":", 1)[0].strip()
+        existing_filename = self._description_field(description, "Source")
+        current_filename = self._original_filename(source.pdf_path.name, source.msg_id)
+        existing_filename = self._original_filename(
+            existing_filename, existing_msg_id
+        )
+        current_file_identity = self._normalize_bill_identity(current_filename)
+        existing_file_identity = self._normalize_bill_identity(existing_filename)
+
+        return bool(
+            current_file_identity
+            and current_file_identity == existing_file_identity
+        )
+
+    @staticmethod
+    def _description_field(description: str, name: str) -> str:
+        """Read a labeled field from both current and legacy event descriptions."""
+        labels = r"Source Key|Source|Email Subject|Sender|Extracted|Amount"
+        match = re.search(
+            rf"\b{re.escape(name)}:\s*(.*?)(?=\s+(?:{labels}):|$)",
+            description,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        return " ".join(match.group(1).split()) if match else ""
+
+    @staticmethod
+    def _original_filename(filename: str, message_id: str) -> str:
+        """Remove GmailFetcher’s message-ID prefix from an attachment name."""
+        filename = filename.strip()
+        prefix = f"{message_id}_" if message_id else ""
+        if prefix and filename.casefold().startswith(prefix.casefold()):
+            return filename[len(prefix) :]
+        return filename
+
+    @staticmethod
+    def _normalize_bill_identity(value: str) -> str:
+        """Normalize bill titles and filenames while retaining account details."""
+        normalized = unicodedata.normalize("NFKC", value).casefold()
+
+        def normalize_period(match: re.Match) -> str:
+            year = int(match.group("year"))
+            if len(match.group("year")) == 3:
+                year += 1911
+            month = int(match.group("month"))
+            return f"{year:04d}{month:02d}"
+
+        normalized = re.sub(
+            r"(?<!\d)(?P<year>\d{3,4})\s*年\s*0?(?P<month>1[0-2]|[1-9])\s*月(?:份)?",
+            normalize_period,
+            normalized,
+        )
+        normalized = re.sub(
+            r"(?:電子對帳單|電子帳單|帳單通知|帳單|繳款聯|繳費到期通知|繳費通知|通知|\bpayment\s*due\b|\bstatement\b|\binvoice\b|\bpayment\b|\bbill\b|\bdue\b|\bpdf\b)",
+            "",
+            normalized,
+        )
+        return re.sub(r"[\W_]+", "", normalized, flags=re.UNICODE)
