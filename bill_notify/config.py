@@ -28,12 +28,10 @@ class GmailConfig:
 
 
 @dataclass
-class OpenRouterConfig:
-    """OpenRouter configuration"""
+class CodexConfig:
+    """Codex CLI configuration"""
 
-    api_key: str
-    model: str = "stepfun/step-3.5-flash:free"  # free model
-    base_url: str = "https://openrouter.ai/api/v1"
+    model: Optional[str] = None
 
 
 @dataclass
@@ -53,7 +51,7 @@ class AppConfig:
     """Application configuration"""
 
     gmail: GmailConfig
-    openrouter: OpenRouterConfig
+    codex: CodexConfig
     calendar: CalendarConfig
     download_dir: str = "./downloads"
     processed_log: str = "./processed_emails.log"
@@ -102,11 +100,6 @@ class AppConfig:
             calendar_id: Override calendar ID
             days_back: Override days to look back
         """
-        # OpenRouter API Key
-        openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
-        if not openrouter_api_key:
-            raise ValueError("OPENROUTER_API_KEY environment variable not set")
-
         config_path, explicit_config = _resolve_config_path(config_file)
 
         # Load YAML configuration
@@ -117,7 +110,7 @@ class AppConfig:
             "days_back": 7,
             "calendar_id": "primary",
             "reminder_days": [3],
-            "model": "stepfun/step-3.5-flash:free",
+            "codex_model": None,
             "download_dir": "./downloads",
             "processed_log": "./processed_emails.log",
             "pdf_passwords_file": "pdf_passwords.yaml",
@@ -146,7 +139,7 @@ class AppConfig:
             "days_back": os.getenv("GMAIL_DAYS_BACK"),
             "calendar_id": os.getenv("CALENDAR_ID"),
             "reminder_days": os.getenv("REMINDER_DAYS"),
-            "model": os.getenv("OPENROUTER_MODEL"),
+            "codex_model": os.getenv("CODEX_MODEL"),
             "download_dir": os.getenv("DOWNLOAD_DIR"),
             "processed_log": os.getenv("PROCESSED_LOG"),
             "pdf_passwords_file": os.getenv("PDF_PASSWORDS_FILE"),
@@ -194,7 +187,7 @@ class AppConfig:
         if ocr_cpu_threads is not None:
             settings["ocr_cpu_threads"] = ocr_cpu_threads
         if model is not None:
-            settings["model"] = model
+            settings["codex_model"] = model
 
         return cls(
             gmail=GmailConfig(
@@ -203,10 +196,7 @@ class AppConfig:
                 gmail_label=str(settings["gmail_label"]),
                 days_back=int(settings["days_back"]),
             ),
-            openrouter=OpenRouterConfig(
-                api_key=openrouter_api_key,
-                model=str(settings["model"]),
-            ),
+            codex=CodexConfig(model=_optional_str(settings["codex_model"])),
             calendar=CalendarConfig(
                 calendar_id=str(settings["calendar_id"]),
                 reminder_days=_parse_reminder_days(settings["reminder_days"]),

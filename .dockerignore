@@ -18,5 +18,6 @@ token.json
 pdf_passwords.yaml
 processed_emails.log
 downloads
+.cache
 
 CLAUDE.md

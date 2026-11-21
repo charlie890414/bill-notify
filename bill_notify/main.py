@@ -118,7 +118,7 @@ def parse_args():
     parser.add_argument(
         "--model",
         type=str,
-        help="OpenRouter model name (overrides config)",
+        help="Codex model name (overrides config)",
     )
     return parser.parse_args()
 
@@ -181,8 +181,7 @@ async def main():
         pipeline = create_pipeline(
             google_services=google_services,
             password_provider=password_provider,
-            llm_api_key=config.openrouter.api_key,
-            llm_model=config.openrouter.model,
+            llm_model=config.codex.model,
             download_dir=Path(config.download_dir),
             processed_log=Path(config.processed_log),
             ocr_cache_dir=Path(config.ocr_cache_dir),

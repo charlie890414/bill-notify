@@ -5,7 +5,7 @@ Automatically fetch bill PDFs from Gmail, use LLM to extract due dates, and crea
 ## Features
 
 - 📧 Automatically download PDF attachments from unread emails with a specific Gmail label
-- 🤖 Use OpenRouter's LLM with PDF text extraction to scan PDFs and extract due dates
+- 🤖 Use a temporary Codex session with PDF text extraction to scan PDFs and extract due dates
 - 📅 Automatically create all-day events in Google Calendar with reminders
 - 🔍 Automatically check for duplicate events to avoid duplicates
 - ✅ Automatically mark processed emails to prevent reprocessing
@@ -19,7 +19,7 @@ bill-notify/
 │   ├── config.py          # Configuration management
 │   ├── gmail_fetcher.py   # Gmail API integration
 │   ├── pdf_processor.py   # PDF decryption and base64 encoding
-│   ├── llm_analyzer.py    # LLM analysis (OpenRouter with PDF parsing)
+│   ├── llm_analyzer.py    # LLM analysis (temporary Codex SDK session)
 │   ├── calendar_sync.py   # Google Calendar integration
 │   └── main.py            # Main program
 ├── config.yaml            # Configuration file (user-defined)
@@ -37,7 +37,7 @@ bill-notify/
 2. **Google Cloud Console** project with enabled APIs:
    - Gmail API
    - Calendar API
-3. **OpenRouter** account and API Key
+3. **Codex account** authenticated before running bill-notify
 
 *Note: No longer requires `poppler` or image conversion dependencies.*
 
@@ -67,17 +67,28 @@ uv sync
    - Download JSON credentials file
 5. Rename the downloaded file to `credentials.json` and place it in the project root
 
-### 4. Configure OpenRouter
+### 4. Authenticate Codex
 
-1. Visit [OpenRouter](https://openrouter.ai/keys) to get an API Key
-2. Create `.env` file (copy `.env.example`):
-   ```bash
-   cp .env.example .env
-   ```
-3. Edit `.env`, fill in your API Key:
-   ```
-   OPENROUTER_API_KEY=your_actual_api_key
-   ```
+The `openai-codex` Python SDK and its matching runtime are installed by `uv sync`.
+The SDK reuses existing Codex authentication. If needed, sign in with
+`codex login` or use the SDK's browser login under the account that runs bill-notify:
+
+```bash
+uv run python - <<'PYCODEX'
+from openai_codex import Codex
+
+with Codex() as codex:
+    login = codex.login_chatgpt()
+    print(login.auth_url, flush=True)
+    if not login.wait().success:
+        raise SystemExit("Codex login failed")
+PYCODEX
+```
+
+Each bill starts a temporary SDK thread with `ephemeral=True`. The email subject
+and extracted bill text are sent to Codex for analysis.
+For an existing setup, remove `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` from
+`.env` and remove the old OpenRouter `model` entry from `config.yaml`.
 
 ### 5. Configure application settings
 
@@ -96,7 +107,7 @@ uv sync
    # ocr_text_detection_model_name: "PP-OCRv5_mobile_det"
    # ocr_text_recognition_model_name: "PP-OCRv5_mobile_rec"
    # ocr_cpu_threads: 4
-   # model: "anthropic/claude-3-haiku"  # Optional: specify a text-compatible model
+   # codex_model:               # Optional: override the Codex runtime default
    ```
 
 ### 6. (Optional) Configure PDF Passwords for Encrypted PDFs
@@ -170,6 +181,28 @@ PGID=$(id -g)
 
 If your NAS user owns the files as `1026:users`, use `PUID=1026` and
 `PGID=100`.
+
+The Docker image includes the Codex SDK and its runtime. Create its writable auth directory as the
+host user who owns the bind mounts, then sign in once from inside the container:
+
+```bash
+cp -n .env.example .env
+mkdir -p .cache/codex
+chmod 700 .cache/codex
+docker compose --profile manual build bill-notify
+docker compose --profile manual run --rm -T --entrypoint python bill-notify - <<'PYCODEX'
+from openai_codex import Codex
+
+with Codex() as codex:
+    login = codex.login_chatgpt_device_code()
+    print(login.verification_url, login.user_code, flush=True)
+    if not login.wait().success:
+        raise SystemExit("Codex login failed")
+PYCODEX
+```
+
+The manual and scheduled services share the credentials under `.cache/codex`.
+Enable device-code sign-in in your ChatGPT security settings if prompted.
 
 ### Expected Output
 
@@ -253,7 +286,7 @@ uv sync  # Re-sync dependencies
 
 ### LLM cannot extract due date
 
-- Check if OpenRouter API Key is correct
+- Verify Codex authentication in the environment running bill-notify
 - Check network connection
 - Confirm PDF is clear and readable
 - Consider adjusting the prompt in `llm_analyzer.py`
@@ -265,21 +298,10 @@ Confirm the configured label (default "bills") exists in Gmail, case-sensitive.
 
 ## Configuration Recommendations
 
-### Recommended OpenRouter Text Models
+### Codex model selection
 
-Since we're sending PDFs directly (not images), use text-compatible models:
-
-```yaml
-model: "anthropic/claude-3-haiku"      # Fast, good accuracy, affordable
-# or
-model: "openai/gpt-4o-mini"            # Good balance of speed and accuracy
-# or
-model: "google/gemma-3-27b-it"         # Open source, free tier available
-# or
-model: "meta-llama/llama-3.3-70b-instruct"  # Powerful open source model
-```
-
-*Note: Vision models like `stepfun/step-3.5-flash:free` may still work but are unnecessary now that PDFs are sent directly.*
+The Codex runtime selects its default model. Set `codex_model` in YAML,
+`CODEX_MODEL` in the environment, or pass `--model` to override it.
 
 ### Adjust Reminder Time
 
@@ -317,7 +339,7 @@ The project structure is clear with separated modules:
 
 - Do not commit `credentials.json`, `token.json`, `.env`, `pdf_passwords.yaml` to version control
 - These files are already in `.gitignore`
-- OpenRouter API Key is only used for your bill analysis, monitor usage
+- Keep the Codex credentials in `.cache/codex` private
 - The program only reads emails with the specified label, does not access entire inbox
 
 ## License

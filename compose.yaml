@@ -5,8 +5,9 @@ x-bill-notify-common: &bill-notify-common
   env_file:
     - .env
   user: "${PUID:-1026}:${PGID:-100}"
-  environment:
+  environment: &bill-notify-env
     TZ: Asia/Taipei
+    CODEX_HOME: /app/.cache/codex
   volumes:
     - ./config.yaml:/app/config.yaml:ro
     - ./credentials.json:/app/credentials.json:ro
@@ -15,6 +16,7 @@ x-bill-notify-common: &bill-notify-common
     - ./processed_emails.log:/app/processed_emails.log
     - ./downloads:/app/downloads
     - ./.cache/paddlex:/app/.cache/paddlex
+    - ./.cache/codex:/app/.cache/codex
 
 services:
   bill-notify:
@@ -25,7 +27,7 @@ services:
   bill-notify-scheduler:
     <<: *bill-notify-common
     environment:
-      TZ: Asia/Taipei
+      <<: *bill-notify-env
       BILL_NOTIFY_CRON: "0 10 * * *"
     entrypoint: ["/app/deploy/run-supercronic.sh"]
     init: true

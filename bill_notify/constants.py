@@ -9,11 +9,6 @@ DEFAULT_CALENDAR_ID = "primary"
 DEFAULT_REMINDER_DAYS = 3
 DEFAULT_TIMEZONE = "Asia/Taipei"
 
-# LLM related
-DEFAULT_MODEL = "stepfun/step-3.5-flash:free"
-DEFAULT_TEMPERATURE = 0.1
-DEFAULT_MAX_TOKENS = 1000
-
 # Event creation
 EVENT_SUMMARY_PREFIX = "[Bill]"
 EVENT_SUMMARY_SUFFIX = "- Payment Due"

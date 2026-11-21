@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Bill Notify is an automated bill notification system that:
 1. Fetches PDF attachments from Gmail emails with a specific label
 2. Uses PaddleOCR to extract text from PDFs (supports encrypted PDFs)
-3. Sends extracted text to OpenRouter LLM to identify due dates
+3. Sends extracted text to a temporary Codex SDK session to identify due dates
 4. Creates calendar events in Google Calendar with reminders
 
 ## Commands
@@ -50,7 +50,7 @@ bill_notify/
 ├── config.py          # Loads config from YAML + env vars; defines AppConfig dataclass
 ├── gmail_fetcher.py   # Gmail API: fetch emails by label, download attachments, track processed emails
 ├── pdf_processor.py   # PDF decryption (pypdf) + OCR text extraction (PaddleOCR)
-├── llm_analyzer.py    # OpenRouter API: sends extracted text, parses DUE_DATE/SUMMARY/AMOUNT from response
+├── llm_analyzer.py    # Codex SDK: sends extracted text, parses DUE_DATE/SUMMARY/AMOUNT from response
 ├── calendar_sync.py   # Google Calendar API: create events, check for duplicates
 ├── auth_manager.py    # Shared OAuth 2.0 authentication for Gmail/Calendar APIs
 └── exceptions.py      # Custom exceptions (GmailError, CalendarError, PDFProcessingError, LLMAnalysisError)
@@ -62,7 +62,7 @@ bill_notify/
 1. `BillNotify.run()` orchestrates the workflow
 2. `GmailFetcher.process_emails()` downloads PDFs from labeled emails (skips already-processed via `processed_emails.log`)
 3. For each PDF: `PDFProcessor.process_pdf()` decrypts if needed, then PaddleOCR extracts text
-4. `LLMAnalyzer.analyze_pdf()` sends text to OpenRouter, parses structured response
+4. `LLMAnalyzer.analyze_pdf()` sends text to a temporary Codex SDK session, parses structured response
 5. `CalendarSync.check_event_exists()` detects duplicates by checking for same sender/file in description
 6. `CalendarSync.create_event()` creates all-day events with email/popup reminders
 
@@ -73,7 +73,7 @@ bill_notify/
 
 ### Config Loading Priority (highest to lowest)
 1. CLI arguments (`--label`, `--reminder-days`, etc.)
-2. Environment variables (e.g., `OPENROUTER_API_KEY`)
+2. Environment variables (e.g., `CODEX_MODEL`)
 3. `config.yaml`
 4. Defaults in `config.py` dataclasses
 
@@ -104,7 +104,7 @@ This prevents creating duplicate events when the same bill arrives from the same
 
 ## Environment Variables
 
-- `OPENROUTER_API_KEY` - Required; OpenRouter API key
+- `CODEX_MODEL` - Optional Codex model override. Authenticate with `codex login`.
 - `CONFIG_FILE` - Override config file path
 - `PDF_PASSWORDS_FILE` - Override PDF passwords file path
 

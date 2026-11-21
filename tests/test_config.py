@@ -8,7 +8,7 @@ from bill_notify.config import AppConfig
 CONFIG_ENV_VARS = [
     "CONFIG_FILE",
     "OPENROUTER_API_KEY",
-    "OPENROUTER_MODEL",
+    "CODEX_MODEL",
     "GMAIL_CREDENTIALS_FILE",
     "GMAIL_TOKEN_FILE",
     "GMAIL_LABEL",
@@ -31,7 +31,6 @@ CONFIG_ENV_VARS = [
 def clean_config_env(monkeypatch):
     for name in CONFIG_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
 
 def test_config_priority_defaults_yaml_env_cli(tmp_path, monkeypatch):
@@ -43,7 +42,7 @@ def test_config_priority_defaults_yaml_env_cli(tmp_path, monkeypatch):
                 "days_back: 5",
                 'calendar_id: "yaml-calendar"',
                 "reminder_days: [4, 2]",
-                'model: "yaml-model"',
+                'codex_model: "yaml-model"',
                 'credentials_file: "yaml-credentials.json"',
                 'token_file: "yaml-token.json"',
                 'download_dir: "yaml-downloads"',
@@ -59,7 +58,7 @@ def test_config_priority_defaults_yaml_env_cli(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("GMAIL_LABEL", "env-label")
     monkeypatch.setenv("REMINDER_DAYS", "6,3")
-    monkeypatch.setenv("OPENROUTER_MODEL", "env-model")
+    monkeypatch.setenv("CODEX_MODEL", "env-model")
     monkeypatch.setenv("DOWNLOAD_DIR", "env-downloads")
     monkeypatch.setenv("OCR_CACHE_DIR", "env-ocr-cache")
     monkeypatch.setenv("OCR_TEXT_DETECTION_MODEL_NAME", "env-det")
@@ -81,7 +80,7 @@ def test_config_priority_defaults_yaml_env_cli(tmp_path, monkeypatch):
     assert config.gmail.days_back == 5
     assert config.calendar.calendar_id == "yaml-calendar"
     assert config.calendar.reminder_days == [8, 1]
-    assert config.openrouter.model == "cli-model"
+    assert config.codex.model == "cli-model"
     assert config.gmail.credentials_file == str(tmp_path / "yaml-credentials.json")
     assert config.gmail.token_file == str(tmp_path / "yaml-token.json")
     assert config.download_dir == "env-downloads"
@@ -144,6 +143,7 @@ def test_default_missing_config_file_uses_defaults(tmp_path, monkeypatch):
 
     config = AppConfig.load()
 
+    assert config.codex.model is None
     assert config.gmail.gmail_label == "bills"
     assert config.calendar.calendar_id == "primary"
     assert config.download_dir == "./downloads"

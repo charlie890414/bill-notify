@@ -44,7 +44,7 @@ print("=" * 60)
 # Prompt for configuration
 print("\nBefore using, please ensure:")
 print("1. Dependencies installed: uv sync")
-print("2. .env file configured (OPENROUTER_API_KEY)")
+print("2. Codex SDK installed and authenticated")
 print("3. config.yaml file configured")
 print("4. credentials.json placed (Google OAuth)")
 print("\nRun: uv run python -m bill_notify.main")

@@ -296,8 +296,7 @@ class BillPipeline:
 def create_pipeline(
     google_services: GoogleServices,
     password_provider: PasswordProvider,
-    llm_api_key: str,
-    llm_model: str,
+    llm_model: str | None,
     download_dir: Path,
     processed_log: Path,
     ocr_cache_dir: Path,
@@ -328,7 +327,7 @@ def create_pipeline(
         text_recognition_model_name=ocr_text_recognition_model_name,
         cpu_threads=ocr_cpu_threads,
     )
-    llm_analyzer = LLMAnalyzer(api_key=llm_api_key, model=llm_model)
+    llm_analyzer = LLMAnalyzer(model=llm_model)
     calendar = CalendarSync(
         calendar_service=google_services.calendar_provider(),
         calendar_id=calendar_id,
