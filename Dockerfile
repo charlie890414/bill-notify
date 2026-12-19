@@ -40,6 +40,8 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /usr/local/bin/supercronic /usr/local/bin/supercronic
 COPY --chmod=755 deploy/run-supercronic.sh ./deploy/run-supercronic.sh
 
+RUN ln -s /app/.venv/bin/bill-notify /usr/local/bin/bill-notify
+
 RUN useradd --create-home --shell /usr/sbin/nologin appuser \
     && mkdir -p /app/downloads /app/.cache/paddlex \
     && chown -R appuser:appuser /app/downloads /app/.cache
