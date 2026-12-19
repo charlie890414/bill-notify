@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date
 from tempfile import TemporaryDirectory
 from typing import Optional
@@ -22,31 +23,54 @@ class LLMAnalyzer:
 
     def __init__(self, model: str | None = None):
         self.model = model
+        self._session_stack: AsyncExitStack | None = None
+        self._codex: AsyncCodex | None = None
+
+    @asynccontextmanager
+    async def session(self):
+        """Keep a lazily started client alive for one pipeline run."""
+        async with AsyncExitStack() as stack:
+            self._session_stack = stack
+            try:
+                yield
+            finally:
+                self._session_stack = None
+                self._codex = None
+
+    async def _start_client(self, stack: AsyncExitStack) -> AsyncCodex:
+        workdir = stack.enter_context(TemporaryDirectory(prefix="bill-notify-codex-"))
+        config = CodexConfig(
+            cwd=workdir,
+            config_overrides=(
+                "features.shell_tool=false",
+                'web_search="disabled"',
+                "mcp_servers={}",
+            ),
+        )
+        return await stack.enter_async_context(AsyncCodex(config))
 
     async def _run_codex(self, document: str) -> str:
-        with TemporaryDirectory(prefix="bill-notify-codex-") as workdir:
-            config = CodexConfig(
-                cwd=workdir,
-                config_overrides=(
-                    "features.shell_tool=false",
-                    'web_search="disabled"',
-                    "mcp_servers={}",
-                ),
+        async with AsyncExitStack() as stack:
+            if self._session_stack is None:
+                codex = await self._start_client(stack)
+            else:
+                if self._codex is None:
+                    self._codex = await self._start_client(self._session_stack)
+                codex = self._codex
+
+            thread = await codex.thread_start(
+                approval_mode=ApprovalMode.deny_all,
+                developer_instructions=self._build_system_prompt(),
+                ephemeral=True,
+                model=self.model,
+                sandbox=Sandbox.read_only,
             )
-            async with AsyncCodex(config) as codex:
-                thread = await codex.thread_start(
-                    approval_mode=ApprovalMode.deny_all,
-                    developer_instructions=self._build_system_prompt(),
-                    ephemeral=True,
-                    model=self.model,
-                    sandbox=Sandbox.read_only,
-                )
-                result = await thread.run(
-                    ExternalMessage(tool_name="bill_document", content=document)
-                )
-                if result.status != TurnStatus.completed:
-                    raise RuntimeError("Codex turn did not complete")
-                return (result.final_response or "").strip()
+            result = await thread.run(
+                ExternalMessage(tool_name="bill_document", content=document)
+            )
+            if result.status != TurnStatus.completed:
+                raise RuntimeError("Codex turn did not complete")
+            return (result.final_response or "").strip()
 
     def _extract_date_from_text(self, text: str) -> Optional[date]:
         """Extract date from LLM response text"""

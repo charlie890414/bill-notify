@@ -94,3 +94,19 @@ async def test_codex_sdk_failure(codex_sdk, exception, error):
 )
 def test_date_parsing(text):
     assert LLMAnalyzer()._extract_date_from_text(text) == date(2025, 3, 15)
+
+
+@pytest.mark.asyncio
+async def test_session_reuses_client_with_a_new_thread_per_bill(codex_sdk):
+    client, codex, thread = codex_sdk
+    thread.run.return_value.final_response = "DUE_DATE: NOT_BILL"
+    analyzer = LLMAnalyzer()
+
+    async with analyzer.session():
+        client.assert_not_called()
+        await analyzer.analyze_pdf("first bill")
+        await analyzer.analyze_pdf("second bill")
+
+    client.assert_called_once()
+    assert codex.thread_start.await_count == 2
+    client.return_value.__aexit__.assert_awaited_once()

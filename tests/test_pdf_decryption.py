@@ -351,3 +351,19 @@ if __name__ == "__main__":
         print("\n" + "=" * 60)
         print("Some tests failed ✗")
         sys.exit(1)
+
+
+def test_ocr_collects_text_from_iterator_and_removes_temporary_pdf():
+    class FakeOCR:
+        def predict_iter(self, path):
+            self.path = Path(path)
+            assert self.path.read_bytes() == b"pdf bytes"
+            yield {"rec_texts": ["First page"]}
+            yield {"rec_texts": ["Second page"]}
+
+    processor = PDFProcessor(password_provider=NoOpPasswordProvider())
+    ocr = FakeOCR()
+    processor._ocr = ocr
+
+    assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
+    assert not ocr.path.exists()
