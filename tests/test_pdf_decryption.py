@@ -263,6 +263,75 @@ def test_failed_decryption_does_not_save_password():
             pdf_path.unlink()
 
 
+def test_atomic_download_decryption(tmp_path, monkeypatch):
+    import pytest
+
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    path = downloads / "bill.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=200)
+    writer.encrypt("test123")
+    writer.write(str(path))
+    encrypted = path.read_bytes()
+    processor = PDFProcessor(YamlPasswordProvider({"*": "test123"}), download_dir=downloads)
+    monkeypatch.setattr(processor, "_extract_text", lambda data: "ok")
+
+    def fail_sync(fd):
+        raise OSError("sync failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail_sync)
+        with pytest.raises(PDFProcessingError, match="sync failed"):
+            processor.process_pdf(path, "test@example.com")
+    assert path.read_bytes() == encrypted
+    assert list(downloads.iterdir()) == [path]
+
+    def interrupt_sync(fd):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", interrupt_sync)
+        with pytest.raises(KeyboardInterrupt):
+            processor.process_pdf(path, "test@example.com")
+    assert path.read_bytes() == encrypted
+    assert list(downloads.iterdir()) == [path]
+
+    def fail_replace(src, dst):
+        assert Path(src).parent == downloads
+        assert Path(dst) == path
+        assert not PdfReader(src).is_encrypted
+        assert Path(dst).read_bytes() == encrypted
+        raise OSError("replace failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        with pytest.raises(PDFProcessingError, match="replace failed"):
+            processor.process_pdf(path, "test@example.com")
+    assert path.read_bytes() == encrypted
+    assert list(downloads.iterdir()) == [path]
+
+    def fail_ocr(data):
+        assert path.read_bytes() == data
+        raise PDFProcessingError("OCR failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(processor, "_extract_text", fail_ocr)
+        with pytest.raises(PDFProcessingError, match="OCR failed"):
+            processor.process_pdf(path, "test@example.com")
+    reader = PdfReader(path)
+    assert not reader.is_encrypted
+    assert len(reader.pages) == 1
+    inode = path.stat().st_ino
+    assert processor.process_pdf(path, "test@example.com") == "ok"
+    assert path.stat().st_ino == inode
+
+    outside = tmp_path / "other.pdf"
+    outside.write_bytes(encrypted)
+    processor.process_pdf(outside, "test@example.com")
+    assert outside.read_bytes() == encrypted
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PDF Decryption Tests")

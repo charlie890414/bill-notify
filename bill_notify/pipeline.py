@@ -321,6 +321,7 @@ def create_pipeline(
         ignore_processed=force_reprocess,
     )
     pdf_processor = PDFProcessor(
+        download_dir=download_dir,
         password_provider=password_provider,
         ocr_cache_dir=ocr_cache_dir,
         text_detection_model_name=ocr_text_detection_model_name,

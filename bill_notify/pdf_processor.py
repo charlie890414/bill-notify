@@ -26,8 +26,10 @@ class PDFProcessor:
         text_detection_model_name: str | None = None,
         text_recognition_model_name: str | None = None,
         cpu_threads: int | None = None,
+        download_dir: Path | str = "downloads",
     ):
         self.password_provider = password_provider
+        self.download_dir = Path(download_dir).resolve()
         self.ocr_cache_dir = Path(ocr_cache_dir or "./.cache/paddlex").expanduser()
         self.ocr_kwargs = {}
         if text_detection_model_name is not None:
@@ -83,8 +85,28 @@ class PDFProcessor:
         # Decrypt if needed
         processed_bytes = self._decrypt_if_needed(pdf_bytes, sender_email)
 
+        if processed_bytes != pdf_bytes and pdf_path.parent.resolve() == self.download_dir:
+            self._replace_download(pdf_path, processed_bytes)
+
         # Extract text with OCR
         return self._extract_text(processed_bytes)
+
+    @staticmethod
+    def _replace_download(pdf_path: Path, data: bytes) -> None:
+        """Publish the decrypted file only after the entire write succeeds."""
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=pdf_path.parent, delete_on_close=False
+            ) as tmp:
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                tmp.close()
+                os.replace(tmp.name, pdf_path)
+        except OSError as exc:
+            raise PDFProcessingError(
+                f"Failed to replace downloaded PDF: {exc}", original_error=exc
+            ) from exc
 
     def _decrypt_if_needed(
         self, pdf_bytes: bytes, sender_email: str
@@ -135,9 +157,7 @@ class PDFProcessor:
 
     def _write_decrypted_pdf(self, reader: PdfReader) -> bytes:
         """Write decrypted PDF to bytes"""
-        writer = PdfWriter()
-        for page in reader.pages:
-            writer.add_page(page)
+        writer = PdfWriter(clone_from=reader)
 
         output = BytesIO()
         writer.write(output)
