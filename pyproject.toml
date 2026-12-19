@@ -15,11 +15,11 @@ dependencies = [
     "mail-parser>=3.13.0",
     "paddleocr==3.3.0",
     "paddlepaddle==3.2.0",
-    "reportlab>=4.4.10",
 ]
 
 [dependency-groups]
 dev = [
+    "reportlab>=4.4.10",
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
 ]
