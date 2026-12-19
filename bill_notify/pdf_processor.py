@@ -124,36 +124,32 @@ class PDFProcessor:
             logger.debug("PDF is not encrypted")
             return pdf_bytes
 
-        # Try to decrypt with password (retry loop for interactive providers)
-        while True:
-            password = self.password_provider.get_password(sender_email)
-
-            if not password:
-                raise PDFProcessingError(
-                    f"PDF is encrypted and no password found for {sender_email}",
-                    original_error=None,
-                )
-
-            logger.info(f"Attempting decryption with password for {sender_email}")
-            result = reader.decrypt(password)
-
-            if result:
-                logger.info("PDF decrypted successfully")
+        candidates = getattr(self.password_provider, "iter_passwords", None)
+        attempted = False
+        passwords = (
+            candidates(sender_email) if candidates else self._legacy_passwords(sender_email)
+        )
+        for password in passwords:
+            attempted = True
+            if reader.decrypt(password):
+                decrypted = self._write_decrypted_pdf(reader)
                 if hasattr(self.password_provider, "save_password"):
                     self.password_provider.save_password(sender_email, password)
-                return self._write_decrypted_pdf(reader)
+                logger.info("PDF decrypted successfully")
+                return decrypted
 
-            # Decryption failed - clear cached password so provider can prompt again
-            logger.warning("Decryption failed, will prompt for correct password")
+        message = (
+            "PDF decryption failed with provided passwords"
+            if attempted else "PDF is encrypted and no password found"
+        )
+        raise PDFProcessingError(f"{message} for {sender_email}", original_error=None)
 
-            # Try to clear and retry if the provider supports it
-            if hasattr(self.password_provider, 'clear_password'):
-                self.password_provider.clear_password(sender_email)
-            else:
-                raise PDFProcessingError(
-                    f"PDF decryption failed with provided password for {sender_email}",
-                    original_error=None,
-                )
+    def _legacy_passwords(self, sender_email: str):
+        while password := self.password_provider.get_password(sender_email):
+            yield password
+            if not hasattr(self.password_provider, "clear_password"):
+                return
+            self.password_provider.clear_password(sender_email)
 
     def _write_decrypted_pdf(self, reader: PdfReader) -> bytes:
         """Write decrypted PDF to bytes"""

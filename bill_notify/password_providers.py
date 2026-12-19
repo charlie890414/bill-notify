@@ -1,6 +1,7 @@
 """Password providers for PDF decryption"""
 
 import logging
+from collections.abc import Iterator
 from getpass import getpass
 from pathlib import Path
 from typing import Optional
@@ -19,7 +20,7 @@ class YamlPasswordProvider:
     - Default: "*": "password"
     """
 
-    def __init__(self, password_map: Optional[dict[str, str]] = None):
+    def __init__(self, password_map: Optional[dict[str, str | list[str]]] = None):
         self._passwords = dict(password_map) if password_map else {}  # Make a copy
         logger.debug(f"YamlPasswordProvider initialized with {len(self._passwords)} passwords: {list(self._passwords.keys())}")
 
@@ -35,37 +36,25 @@ class YamlPasswordProvider:
         return cls(data)
 
     def get_password(self, sender_email: str) -> str | None:
-        """
-        Find password for sender email.
-        Lookup order: exact match -> domain wildcard -> default
-        """
+        return next(self.iter_passwords(sender_email), None)
+
+    def iter_passwords(self, sender_email: str) -> Iterator[str]:
+        """Yield configured passwords for the first matching rule in order."""
         if not sender_email:
-            logger.debug("No sender email provided, returning None")
-            return None
+            return
 
-        logger.debug(f"Looking for password for: {sender_email}")
-        logger.debug(f"Available passwords: {list(self._passwords.keys())}")
-
-        # Exact email match
-        if sender_email in self._passwords:
-            logger.debug(f"Found exact match for {sender_email}")
-            return self._passwords[sender_email]
-
-        # Domain wildcard
-        if "@" in sender_email:
-            domain = sender_email.split("@")[1]
-            wildcard = f"*@{domain}"
-            if wildcard in self._passwords:
-                logger.debug(f"Found domain wildcard match for {sender_email} ({wildcard})")
-                return self._passwords[wildcard]
-
-        # Default wildcard
-        if "*" in self._passwords:
-            logger.debug("Using default wildcard password")
-            return self._passwords["*"]
-
-        logger.debug(f"No password found for {sender_email}")
-        return None
+        domain = sender_email.partition("@")[2]
+        for key in (sender_email, f"*@{domain}" if domain else "*", "*"):
+            if key not in self._passwords:
+                continue
+            value = self._passwords[key]
+            candidates = value if isinstance(value, list) else [value]
+            if not candidates or any(
+                not isinstance(password, str) or not password for password in candidates
+            ):
+                raise ValueError(f"Invalid PDF password configuration for {key}")
+            yield from dict.fromkeys(candidates)
+            return
 
     def clear_password(self, sender_email: str) -> None:
         """Remove password for sender (forces re-prompt)"""
@@ -89,8 +78,13 @@ class YamlPasswordProvider:
             with open(path, "r", encoding="utf-8") as f:
                 passwords = yaml.safe_load(f) or {}
 
-        passwords[sender_email] = password
-        self._passwords[sender_email] = password
+        existing = list(self.iter_passwords(sender_email))
+        if password in existing:
+            return
+
+        value = [*existing, password] if existing else password
+        passwords[sender_email] = value
+        self._passwords[sender_email] = value
 
         with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump(passwords, f, sort_keys=False)
@@ -155,6 +149,12 @@ class CompositePasswordProvider:
             return self.interactive_provider.get_password(sender_email)
 
         return None
+
+    def iter_passwords(self, sender_email: str) -> Iterator[str]:
+        yield from self.yaml_provider.iter_passwords(sender_email)
+        if self.interactive_provider:
+            while password := self.interactive_provider.get_password(sender_email):
+                yield password
 
     def clear_password(self, sender_email: str) -> None:
         """Clear cached passwords to force re-prompt"""

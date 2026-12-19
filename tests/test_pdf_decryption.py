@@ -367,3 +367,21 @@ def test_ocr_collects_text_from_iterator_and_removes_temporary_pdf():
 
     assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
     assert not ocr.path.exists()
+
+
+def test_known_pdf_password_candidates_are_tried_in_order():
+    import pytest
+
+    path = create_encrypted_pdf("second")
+    provider = YamlPasswordProvider({"sender@example.com": ["first", "second"]})
+    processor = PDFProcessor(password_provider=provider)
+    try:
+        decrypted = processor._decrypt_if_needed(path.read_bytes(), "sender@example.com")
+        assert not PdfReader(io.BytesIO(decrypted)).is_encrypted
+        assert list(provider.iter_passwords("sender@example.com")) == ["first", "second"]
+        with pytest.raises(PDFProcessingError, match="decryption failed"):
+            PDFProcessor(
+                password_provider=YamlPasswordProvider({"*": ["wrong", "also wrong"]})
+            )._decrypt_if_needed(path.read_bytes(), "sender@example.com")
+    finally:
+        path.unlink()
