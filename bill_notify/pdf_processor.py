@@ -1,9 +1,10 @@
 """PDF Processor - Extract text from PDFs using PaddleOCR"""
 
-import contextlib
-import io
+import json
 import logging
 import os
+import subprocess
+import sys
 import tempfile
 from io import BytesIO
 from pathlib import Path
@@ -44,25 +45,6 @@ class PDFProcessor:
             self.ocr_kwargs["cpu_threads"] = cpu_threads
         if text_detection_model_name is None and text_recognition_model_name is None:
             self.ocr_kwargs["lang"] = lang
-        self._ocr = None  # Lazy initialization
-
-    @property
-    def ocr(self):
-        """Lazy-load PaddleOCR on first use"""
-        if self._ocr is None:
-            self.ocr_cache_dir.mkdir(parents=True, exist_ok=True)
-            os.environ["PADDLE_PDX_CACHE_HOME"] = str(self.ocr_cache_dir.resolve())
-            os.environ.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
-            os.environ.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
-
-            logger.info(f"Using OCR model cache: {self.ocr_cache_dir}")
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
-                io.StringIO()
-            ):
-                from paddleocr import PaddleOCR
-
-                self._ocr = PaddleOCR(**self.ocr_kwargs)
-        return self._ocr
 
     def process_pdf(self, pdf_path: Path, sender_email: str = "") -> str:
         """
@@ -169,10 +151,21 @@ class PDFProcessor:
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "document.pdf"
                 path.write_bytes(pdf_bytes)
-                all_text = []
-                for page in self.ocr.predict_iter(str(path)):
-                    all_text.extend(page["rec_texts"])
-                return "\n".join(all_text)
+                output = path.with_suffix(".txt")
+                env = os.environ.copy()
+                env["PADDLE_PDX_CACHE_HOME"] = str(self.ocr_cache_dir.resolve())
+                env.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
+                env.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
+                subprocess.run(
+                    [
+                        sys.executable, "-m", "bill_notify.ocr_worker",
+                        str(path), str(output), json.dumps(self.ocr_kwargs),
+                    ],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    check=True,
+                )
+                return output.read_text(encoding="utf-8")
 
         except Exception as e:
             raise PDFProcessingError(

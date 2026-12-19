@@ -1,10 +1,12 @@
 """Test PDF decryption - Verify decryption works correctly"""
 
+import json
 import os
 import sys
 import tempfile
-import types
 from pathlib import Path
+
+import pytest
 
 try:
     from pypdf import PdfWriter, PdfReader
@@ -17,64 +19,6 @@ except ImportError:
 from bill_notify.pdf_processor import PDFProcessor
 from bill_notify.password_providers import YamlPasswordProvider, NoOpPasswordProvider
 from bill_notify.exceptions import PDFProcessingError
-
-
-def test_ocr_sets_cache_environment_before_import(tmp_path, monkeypatch):
-    """PaddleOCR should use the configured persistent cache directory."""
-    captured = {}
-
-    class FakePaddleOCR:
-        def __init__(self, **kwargs):
-            captured["kwargs"] = kwargs
-            captured["cache_home"] = os.environ.get("PADDLE_PDX_CACHE_HOME")
-            captured["model_source"] = os.environ.get("PADDLE_PDX_MODEL_SOURCE")
-            captured["disable_model_source_check"] = os.environ.get(
-                "DISABLE_MODEL_SOURCE_CHECK"
-            )
-
-    fake_module = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
-    monkeypatch.setitem(sys.modules, "paddleocr", fake_module)
-    monkeypatch.delenv("PADDLE_PDX_CACHE_HOME", raising=False)
-    monkeypatch.delenv("PADDLE_PDX_MODEL_SOURCE", raising=False)
-    monkeypatch.delenv("DISABLE_MODEL_SOURCE_CHECK", raising=False)
-
-    processor = PDFProcessor(
-        password_provider=NoOpPasswordProvider(),
-        ocr_cache_dir=tmp_path / "paddlex-cache",
-        text_detection_model_name="custom-det",
-        text_recognition_model_name="custom-rec",
-        cpu_threads=2,
-    )
-
-    assert processor.ocr is not None
-    assert captured["kwargs"] == {
-        "text_detection_model_name": "custom-det",
-        "text_recognition_model_name": "custom-rec",
-        "cpu_threads": 2,
-    }
-    assert captured["cache_home"] == str((tmp_path / "paddlex-cache").resolve())
-    assert captured["model_source"] == "bos"
-    assert captured["disable_model_source_check"] == "True"
-
-
-def test_ocr_uses_original_default_arguments(tmp_path, monkeypatch):
-    """PaddleOCR should use the original lang-only default unless overridden."""
-    captured = {}
-
-    class FakePaddleOCR:
-        def __init__(self, **kwargs):
-            captured["kwargs"] = kwargs
-
-    fake_module = types.SimpleNamespace(PaddleOCR=FakePaddleOCR)
-    monkeypatch.setitem(sys.modules, "paddleocr", fake_module)
-
-    processor = PDFProcessor(
-        password_provider=NoOpPasswordProvider(),
-        ocr_cache_dir=tmp_path / "paddlex-cache",
-    )
-
-    assert processor.ocr is not None
-    assert captured["kwargs"] == {"lang": "chinese_cht"}
 
 
 def create_encrypted_pdf(password: str = "test123") -> Path:
@@ -111,9 +55,10 @@ def test_pdf_decryption():
 
     print("Processing PDF with decryption...")
     try:
-        result = processor.process_pdf(pdf_path, sender_email="test@example.com")
-        # Result should be a string (even if empty due to OCR limitations on simple PDFs)
-        assert isinstance(result, str), "Processing did not return text"
+        decrypted = processor._decrypt_if_needed(pdf_path.read_bytes(), "test@example.com")
+        reader = PdfReader(io.BytesIO(decrypted))
+        assert not reader.is_encrypted
+        assert len(reader.pages) == 1
         print("✓ PDF processed successfully (decryption worked)")
     except Exception as e:
         print(f"✗ Test failed with error: {e}")
@@ -149,8 +94,8 @@ def test_pdf_without_password():
     processor = PDFProcessor(password_provider=NoOpPasswordProvider())
 
     try:
-        result = processor.process_pdf(pdf_path)
-        assert result and isinstance(result, str), "Failed to process unencrypted PDF"
+        original = pdf_path.read_bytes()
+        assert processor._decrypt_if_needed(original, "") == original
         print("✓ Unencrypted PDF processed successfully")
     except Exception as e:
         print(f"✗ Error: {e}")
@@ -264,7 +209,6 @@ def test_failed_decryption_does_not_save_password():
 
 
 def test_atomic_download_decryption(tmp_path, monkeypatch):
-    import pytest
 
     downloads = tmp_path / "downloads"
     downloads.mkdir()
@@ -353,20 +297,64 @@ if __name__ == "__main__":
         sys.exit(1)
 
 
-def test_ocr_collects_text_from_iterator_and_removes_temporary_pdf():
-    class FakeOCR:
-        def predict_iter(self, path):
-            self.path = Path(path)
-            assert self.path.read_bytes() == b"pdf bytes"
-            yield {"rec_texts": ["First page"]}
-            yield {"rec_texts": ["Second page"]}
+@pytest.mark.parametrize("custom_model", [None, "custom-det"])
+def test_ocr_runs_in_child_and_cleans_up(tmp_path, monkeypatch, custom_model):
+    cache = tmp_path / "paddlex-cache"
+    capture = tmp_path / "capture.json"
+    (tmp_path / "paddleocr.py").write_text(
+        """
+import json
+import os
+from pathlib import Path
 
-    processor = PDFProcessor(password_provider=NoOpPasswordProvider())
-    ocr = FakeOCR()
-    processor._ocr = ocr
+class PaddleOCR:
+    def __init__(self, **options):
+        self.options = options
+
+    def predict_iter(self, path):
+        assert Path(path).read_bytes() == b"pdf bytes"
+        Path(os.environ["TEST_OCR_CAPTURE"]).write_text(json.dumps({
+            "pid": os.getpid(),
+            "path": path,
+            "options": self.options,
+            "cache": os.environ["PADDLE_PDX_CACHE_HOME"],
+            "source": os.environ["PADDLE_PDX_MODEL_SOURCE"],
+            "disable_source_check": os.environ["DISABLE_MODEL_SOURCE_CHECK"],
+        }))
+        yield {"rec_texts": ["First page"]}
+        yield {"rec_texts": ["Second page"]}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setenv("TEST_OCR_CAPTURE", str(capture))
+    monkeypatch.delenv("PADDLE_PDX_MODEL_SOURCE", raising=False)
+    monkeypatch.delenv("DISABLE_MODEL_SOURCE_CHECK", raising=False)
+    processor = PDFProcessor(
+        password_provider=NoOpPasswordProvider(),
+        ocr_cache_dir=cache,
+        text_detection_model_name=custom_model,
+        cpu_threads=2,
+    )
 
     assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
-    assert not ocr.path.exists()
+    captured = json.loads(capture.read_text(encoding="utf-8"))
+    assert captured["pid"] != os.getpid()
+    assert not Path(captured["path"]).parent.exists()
+    assert captured["cache"] == str(cache)
+    assert captured["source"] == "bos"
+    assert captured["disable_source_check"] == "True"
+    expected_model = (
+        {"text_detection_model_name": custom_model}
+        if custom_model else {"lang": "chinese_cht"}
+    )
+    assert captured["options"] == {
+        **expected_model,
+        "cpu_threads": 2,
+        "use_doc_orientation_classify": False,
+        "use_doc_unwarping": False,
+        "use_textline_orientation": False,
+    }
 
 
 def test_known_pdf_password_candidates_are_tried_in_order():
