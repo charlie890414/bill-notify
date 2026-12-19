@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
@@ -45,6 +46,49 @@ class PDFProcessor:
             self.ocr_kwargs["cpu_threads"] = cpu_threads
         if text_detection_model_name is None and text_recognition_model_name is None:
             self.ocr_kwargs["lang"] = lang
+        self._ocr_stack = None
+        self._ocr_worker = None
+
+    @contextmanager
+    def ocr_session(self):
+        """Reuse the worker across documents and close it at the end of the batch."""
+        if self._ocr_stack is not None:
+            yield
+            return
+
+        with ExitStack() as stack:
+            self._ocr_stack = stack
+            try:
+                yield
+            finally:
+                self._ocr_stack = None
+                self._ocr_worker = None
+
+    def _start_ocr_worker(self):
+        env = os.environ.copy()
+        env["PADDLE_PDX_CACHE_HOME"] = str(self.ocr_cache_dir.resolve())
+        env.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
+        env.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
+        worker = subprocess.Popen(
+            [sys.executable, "-m", "bill_notify.ocr_worker", json.dumps(self.ocr_kwargs)],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        return worker
+
+    @staticmethod
+    def _close_ocr_worker(worker):
+        try:
+            worker.stdin.close()
+            worker.wait(timeout=5)
+        except (subprocess.TimeoutExpired, BrokenPipeError):
+            worker.kill()
+            worker.wait()
+        finally:
+            worker.stdout.close()
 
     def process_pdf(self, pdf_path: Path, sender_email: str = "") -> str:
         """
@@ -152,19 +196,18 @@ class PDFProcessor:
                 path = Path(directory) / "document.pdf"
                 path.write_bytes(pdf_bytes)
                 output = path.with_suffix(".txt")
-                env = os.environ.copy()
-                env["PADDLE_PDX_CACHE_HOME"] = str(self.ocr_cache_dir.resolve())
-                env.setdefault("PADDLE_PDX_MODEL_SOURCE", "bos")
-                env.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
-                subprocess.run(
-                    [
-                        sys.executable, "-m", "bill_notify.ocr_worker",
-                        str(path), str(output), json.dumps(self.ocr_kwargs),
-                    ],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    check=True,
-                )
+                with self.ocr_session():
+                    if self._ocr_worker is None or self._ocr_worker.poll() is not None:
+                        self._ocr_worker = self._start_ocr_worker()
+                        self._ocr_stack.callback(self._close_ocr_worker, self._ocr_worker)
+                    worker = self._ocr_worker
+                    worker.stdin.write(json.dumps([str(path), str(output)]) + "\n")
+                    worker.stdin.flush()
+                    reply = worker.stdout.readline()
+                    if not reply:
+                        raise RuntimeError("OCR worker exited without returning a result")
+                    if error := json.loads(reply):
+                        raise RuntimeError(error)
                 return output.read_text(encoding="utf-8")
 
         except Exception as e:

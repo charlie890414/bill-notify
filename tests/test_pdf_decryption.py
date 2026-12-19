@@ -298,7 +298,7 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize("custom_model", [None, "custom-det"])
-def test_ocr_runs_in_child_and_cleans_up(tmp_path, monkeypatch, custom_model):
+def test_ocr_reuses_child_for_batch_and_cleans_up(tmp_path, monkeypatch, custom_model):
     cache = tmp_path / "paddlex-cache"
     capture = tmp_path / "capture.json"
     (tmp_path / "paddleocr.py").write_text(
@@ -310,11 +310,17 @@ from pathlib import Path
 class PaddleOCR:
     def __init__(self, **options):
         self.options = options
+        self.documents = 0
 
     def predict_iter(self, path):
+        if Path(path).read_bytes() == b"bad pdf":
+            raise ValueError("invalid test PDF")
         assert Path(path).read_bytes() == b"pdf bytes"
+        self.documents += 1
+        print("OCR logging must not interrupt the response")
         Path(os.environ["TEST_OCR_CAPTURE"]).write_text(json.dumps({
             "pid": os.getpid(),
+            "documents": self.documents,
             "path": path,
             "options": self.options,
             "cache": os.environ["PADDLE_PDX_CACHE_HOME"],
@@ -337,9 +343,20 @@ class PaddleOCR:
         cpu_threads=2,
     )
 
-    assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
+    with processor.ocr_session():
+        assert not capture.exists()
+        assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
+        worker = processor._ocr_worker
+        with pytest.raises(PDFProcessingError, match="invalid test PDF"):
+            processor._extract_text(b"bad pdf")
+        assert processor._extract_text(b"pdf bytes") == "First page\nSecond page"
+        assert worker.poll() is None
+
+    assert worker.returncode == 0
+    assert processor._ocr_worker is None
     captured = json.loads(capture.read_text(encoding="utf-8"))
-    assert captured["pid"] != os.getpid()
+    assert captured["pid"] == worker.pid != os.getpid()
+    assert captured["documents"] == 2
     assert not Path(captured["path"]).parent.exists()
     assert captured["cache"] == str(cache)
     assert captured["source"] == "bos"

@@ -87,6 +87,9 @@ class BillPipeline:
         summary = ProcessingSummary()
         total_emails = len(emails)
         async with AsyncExitStack() as stack:
+            ocr_session = getattr(self.pdf_processor, "ocr_session", None)
+            if ocr_session is not None:
+                stack.enter_context(ocr_session())
             session = getattr(self.llm_analyzer, "session", None)
             if session is not None:
                 await stack.enter_async_context(session())
