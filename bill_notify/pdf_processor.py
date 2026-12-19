@@ -166,19 +166,13 @@ class PDFProcessor:
     def _extract_text(self, pdf_bytes: bytes) -> str:
         """Extract text from PDF using PaddleOCR"""
         try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-                tmp.write(pdf_bytes)
-                tmp.flush()
-                tmp_path = tmp.name
-
-            try:
-                result = self.ocr.predict(tmp_path)
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "document.pdf"
+                path.write_bytes(pdf_bytes)
                 all_text = []
-                for page in result:
+                for page in self.ocr.predict_iter(str(path)):
                     all_text.extend(page["rec_texts"])
                 return "\n".join(all_text)
-            finally:
-                Path(tmp_path).unlink(missing_ok=True)
 
         except Exception as e:
             raise PDFProcessingError(

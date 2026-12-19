@@ -1,5 +1,6 @@
 """Pipeline - Workflow orchestration for bill processing"""
 
+from contextlib import AsyncExitStack
 import logging
 from pathlib import Path
 from typing import Optional
@@ -83,24 +84,21 @@ class BillPipeline:
         if self.force_reprocess:
             self._delete_previous_events(emails)
 
-        # 3. Pre-initialize OCR model if there are emails to process
-        if emails:
-            logger.info("Initializing OCR model...")
-            _ = self.pdf_processor.ocr
-            logger.info("OCR model ready")
-
-        # 4. Process each email
         summary = ProcessingSummary()
         total_emails = len(emails)
-        for index, email in enumerate(emails, start=1):
-            logger.info(
-                "[%s/%s] Processing %s",
-                index,
-                total_emails,
-                email.pdf_path.name,
-            )
-            result = await self._process_email(email)
-            self._update_summary(summary, result, email)
+        async with AsyncExitStack() as stack:
+            session = getattr(self.llm_analyzer, "session", None)
+            if session is not None:
+                await stack.enter_async_context(session())
+            for index, email in enumerate(emails, start=1):
+                logger.info(
+                    "[%s/%s] Processing %s",
+                    index,
+                    total_emails,
+                    email.pdf_path.name,
+                )
+                result = await self._process_email(email)
+                self._update_summary(summary, result, email)
 
         # 3. Mark processed emails
         if not self.dry_run and self.force_reprocess:

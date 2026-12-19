@@ -1,40 +1,48 @@
 """Tests for GmailFetcher processed record behavior."""
 
 import json
-from pathlib import Path
+from unittest.mock import MagicMock
 
 from bill_notify.gmail_fetcher import GmailFetcher
 from bill_notify.models import BillEmail, ProcessedRecord
 
 
 class FakeGmailProvider:
+    def __init__(self):
+        self.service = MagicMock()
+
     def gmail_service(self):
-        return None
+        return self.service
 
 
 class FakeFetcher(GmailFetcher):
     def __init__(self, processed_log, ignore_processed=False):
         super().__init__(
             gmail_service=FakeGmailProvider(),
-            download_dir=Path("downloads"),
+            download_dir=processed_log.parent / "downloads",
             processed_log=processed_log,
             ignore_processed=ignore_processed,
         )
 
+        self.messages = self.service.users().messages()
+        self.messages.get.return_value.execute.return_value = {
+            "payload": {
+                "headers": [
+                    {"name": "From", "value": "Billing <billing@example.com>"},
+                    {"name": "Subject", "value": "Bill"},
+                ],
+                "parts": [{
+                    "filename": "bill.pdf",
+                    "mimeType": "application/pdf",
+                    "body": {"attachmentId": "pdf-1"},
+                }],
+            },
+        }
+        self.attachment = self.messages.attachments().get
+        self.attachment.return_value.execute.return_value = {"data": "UERG"}
+
     def get_emails_with_label(self, label_name):
         return [{"id": "msg-1"}]
-
-    def get_email_details(self, msg_id):
-        return object()
-
-    def get_sender_email(self, mail):
-        return "billing@example.com"
-
-    def get_email_subject(self, mail):
-        return "Bill"
-
-    def get_pdf_attachments(self, mail, msg_id, download_dir):
-        return [Path("msg-1_bill.pdf")]
 
 
 def test_fetch_pending_skips_processed_attachment(tmp_path):
@@ -43,6 +51,7 @@ def test_fetch_pending_skips_processed_attachment(tmp_path):
     fetcher = FakeFetcher(processed_log)
 
     assert fetcher.fetch_pending() == []
+    fetcher.attachment.assert_not_called()
 
 
 def test_fetch_pending_skips_processed_attachment_from_jsonl(tmp_path):
@@ -66,6 +75,7 @@ def test_fetch_pending_skips_processed_attachment_from_jsonl(tmp_path):
     fetcher = FakeFetcher(processed_log)
 
     assert fetcher.fetch_pending() == []
+    fetcher.attachment.assert_not_called()
     assert fetcher.event_ids_for_processed_keys(["msg-1:msg-1_bill.pdf"]) == [
         "event-1"
     ]
@@ -83,9 +93,12 @@ def test_fetch_pending_ignores_processed_records_when_forced(tmp_path):
             msg_id="msg-1",
             sender="billing@example.com",
             subject="Bill",
-            pdf_path=Path("msg-1_bill.pdf"),
+            pdf_path=fetcher.download_dir / "msg-1_bill.pdf",
         )
     ]
+
+    assert emails[0].pdf_path.read_bytes() == b"PDF"
+    fetcher.attachment.assert_called_once_with(userId="me", messageId="msg-1", id="pdf-1")
 
 
 def test_replace_processed_overwrites_existing_log(tmp_path):
