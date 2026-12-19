@@ -128,7 +128,7 @@ If you receive encrypted PDF bills, create `pdf_passwords.yaml` to map sender em
 The system will automatically:
 - Extract sender email from each PDF attachment
 - Look up the matching password (exact match → domain wildcard → default)
-- Decrypt the PDF before processing
+- After successful decryption, atomically replace the encrypted PDF in the download directory (default `downloads/`) with an **unencrypted** copy. The copy remains on disk even if OCR later fails.
 - Prompt for missing passwords during manual runs
 - Skip encrypted PDFs without known passwords in background mode
 
